@@ -2,7 +2,6 @@
 import cv2
 from cv_bridge import CvBridge
 from dolbat_interfaces.msg import PreprocessedFrame,LaneFrame,VideoFrame
-from dolbat_core.runtime import Runtime
 from .common import OrderedStage,frame_qos,copy_frame_fields,spin_node
 from .codecs import encode_lanes
 
@@ -10,7 +9,9 @@ from .codecs import encode_lanes
 class SlidingWindowNode(OrderedStage):
     def __init__(self):
         super().__init__('sliding_window')
-        cv2.setNumThreads(2);self.runtime=Runtime();self.bridge=CvBridge()
+        cv2.setNumThreads(2)
+        self.runtime = self.create_runtime()
+        self.bridge = CvBridge()
         self.publisher=self.create_publisher(LaneFrame,'/dolbat/lanes',frame_qos())
         self.debug_publisher=self.create_publisher(VideoFrame,'/dolbat/sliding_debug',frame_qos())
         self.subscription=self.create_subscription(PreprocessedFrame,'/dolbat/preprocessed',self.receive,frame_qos())

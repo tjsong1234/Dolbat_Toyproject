@@ -6,7 +6,6 @@ import numpy as np
 from nav_msgs.msg import Path
 from geometry_msgs.msg import PoseStamped
 from dolbat_interfaces.msg import LaneFrame,PathFrame
-from dolbat_core.runtime import Runtime
 from dolbat_core.week4_control import bev_cm_to_rear_m
 from .common import OrderedStage,frame_qos,copy_frame_fields,spin_node
 from .codecs import decode_lanes,encode_plan
@@ -15,7 +14,8 @@ from .codecs import decode_lanes,encode_plan
 class PathPlanningNode(OrderedStage):
     def __init__(self):
         super().__init__('path_planning')
-        cv2.setNumThreads(2);self.runtime=Runtime()
+        cv2.setNumThreads(2)
+        self.runtime = self.create_runtime()
         self.publisher=self.create_publisher(PathFrame,'/dolbat/path',frame_qos())
         self.path_publisher=self.create_publisher(Path,'/dolbat/path_rear',frame_qos())
         self.subscription=self.create_subscription(LaneFrame,'/dolbat/lanes',self.receive,frame_qos())

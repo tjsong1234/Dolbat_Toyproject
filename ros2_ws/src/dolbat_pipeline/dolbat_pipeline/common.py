@@ -33,6 +33,12 @@ class OrderedStage(Node):
         self.source_fps=None
         self.ended=False
 
+    def create_runtime(self):
+        from dolbat_core.runtime import Runtime
+        profile = self.declare_parameter('camera_profile', 'recorded').value
+        fps = self.declare_parameter('camera_fps', 24.).value
+        return Runtime(profile=profile, fps=fps)
+
     def accept(self,message):
         index=int(message.frame_index);fps=float(message.source_fps)
         if self.ended:raise RuntimeError(f'{self.get_name()}: data received after end-of-stream')

@@ -2,14 +2,15 @@
 import cv2
 from cv_bridge import CvBridge
 from dolbat_interfaces.msg import VideoFrame,PreprocessedFrame
-from dolbat_core.runtime import Runtime
 from .common import OrderedStage,frame_qos,copy_frame_fields,spin_node
 
 
 class PreprocessingNode(OrderedStage):
     def __init__(self):
         super().__init__('preprocessing')
-        cv2.setNumThreads(2);self.runtime=Runtime();self.bridge=CvBridge()
+        cv2.setNumThreads(2)
+        self.runtime = self.create_runtime()
+        self.bridge = CvBridge()
         self.publisher=self.create_publisher(PreprocessedFrame,'/dolbat/preprocessed',frame_qos())
         self.subscription=self.create_subscription(VideoFrame,'/dolbat/video',self.receive,frame_qos())
 
