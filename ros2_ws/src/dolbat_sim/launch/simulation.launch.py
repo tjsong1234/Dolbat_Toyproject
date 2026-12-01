@@ -18,6 +18,10 @@ from dolbat_sim.world import write_world
 
 
 def finalization_timeout(_context):
+    output_dir = Path(LaunchConfiguration('output_dir').perform(_context)).expanduser()
+    if (output_dir / 'summary.json').is_file():
+        # Camera writers are closed; a long drive can take minutes to annotate.
+        return []
     raise RuntimeError('Webots closed but its controller did not finish writing the run')
 
 

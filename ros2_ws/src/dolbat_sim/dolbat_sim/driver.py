@@ -19,8 +19,10 @@ from rosgraph_msgs.msg import Clock
 from std_msgs.msg import Header
 
 from .motion import Vehicle
-from .record import RunRecord, dashboard
+from .record import RunRecord, dashboard, planned_sliding
+from .replay import write_sliding_replay
 from .road import LANE_WIDTH_M, Road
+from .trail import DrivenTrail
 from .world import Scene
 
 
@@ -121,12 +123,16 @@ class SimDriver(Node):
         camera = robot.getDevice('front_camera')
         camera.enable(period)
         self.check_camera(camera)
-        spectator = robot.getDevice('spectator_camera')
+        selectable_camera = robot.getDevice('spectator_camera')
+        fixed_cameras = {view: robot.getDevice(view + '_camera') for view in ('chase', 'top')}
+        selectable_enabled = False
         if self.draw:
-            spectator.enable(period)
+            for device in fixed_cameras.values():
+                device.enable(period)
         keyboard = robot.getKeyboard()
         keyboard.enable(period)
         car = Vehicle()
+        trail = DrivenTrail()
         view = self.cfg['view']
         archive = RunRecord(self.cfg['output_dir'], fps, dict(self.cfg))
         completed = False
@@ -136,7 +142,7 @@ class SimDriver(Node):
         try:
             if self.cfg['display']:
                 cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
-                cv2.resizeWindow(WINDOW, 960, 480)
+                cv2.resizeWindow(WINDOW, 1280, 640)
             self.wait_for(lambda: self.video.get_subscription_count() > 0
                           and self.count_publishers('/dolbat/control') > 0, 'Pipeline discovery timed out')
             start_wall = time.monotonic()
@@ -148,6 +154,15 @@ class SimDriver(Node):
                     break
                 if ord('1') <= key <= ord('4'):
                     view = VIEWS[key - ord('1')]
+                # Chase and top recordings have permanent camera mounts. Only
+                # side/driver need an additional sensor for the selectable movie.
+                need_selectable = self.cfg['record'] and view not in fixed_cameras
+                if need_selectable != selectable_enabled:
+                    if need_selectable:
+                        selectable_camera.enable(period)
+                    else:
+                        selectable_camera.disable()
+                    selectable_enabled = need_selectable
                 lateral = scene.update(car.x, car.y, car.yaw, car.steering, car.distance, view=view)
                 if robot.step(period) == -1:
                     if self.cfg['frames']:
@@ -184,15 +199,24 @@ class SimDriver(Node):
                 encode_start = time.monotonic()
                 leave = False
                 if self.draw:
-                    outside_image = camera_frame(spectator)
+                    chase = camera_frame(fixed_cameras['chase'])
+                    top = camera_frame(fixed_cameras['top'])
                     binary = self.bridge.imgmsg_to_cv2(self.answers['pre'].binary, 'mono8')
                     sliding = self.bridge.imgmsg_to_cv2(self.answers['sliding'].image, 'bgr8')
-                    dash = dashboard(raw, outside_image, binary, sliding, path, control,
-                                     self.runtime, self.cam_model, row)
+                    planned = planned_sliding(sliding, path, self.runtime)
+                    # row is the rear-axle pose when THIS image was captured.
+                    driven = trail.update(row['x_m'], row['y_m'], row['yaw_rad'])
+                    dash = dashboard(raw, chase, binary, planned, path, control,
+                                     self.runtime, self.cam_model, row, top=top, trail_rear=driven)
                     if self.cfg['record']:
+                        selected = camera_frame(selectable_camera) if selectable_enabled else (
+                            chase if view == 'chase' else top)
                         archive.video('camera', raw)
-                        archive.video('spectator', outside_image)
+                        archive.video('spectator', selected)
+                        archive.video('spectator_chase', chase)
+                        archive.video('spectator_top', top)
                         archive.video('diagnostic', dash)
+                        archive.video('_sliding_plan', planned)
                     if self.cfg['display']:
                         cv2.imshow(WINDOW, dash)
                         button = cv2.waitKey(1) & 0xff
@@ -224,6 +248,9 @@ class SimDriver(Node):
         finally:
             try:
                 archive.finish(completed, time.monotonic()-start_wall, sim_s)
+                if completed and self.cfg['record'] and archive.frames:
+                    write_sliding_replay(archive.root, archive.fps, self.runtime.mapping,
+                                         self.runtime.translation, archive.frames)
             finally:
                 if self.cfg['display']:
                     cv2.destroyAllWindows()

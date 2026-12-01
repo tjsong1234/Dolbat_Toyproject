@@ -1,4 +1,5 @@
 import math
+import re
 
 import numpy as np
 import pytest
@@ -69,6 +70,31 @@ def test_camera_axis_angle_rotates_forward_to_look_direction():
                + axis * np.dot(axis, forward) * (1. - math.cos(theta)))
     np.testing.assert_allclose(rotated, (math.cos(yaw) * math.cos(pitch),
                                         math.sin(yaw) * math.cos(pitch), -math.sin(pitch)))
+
+
+@pytest.mark.parametrize("view", ["chase", "top"])
+def test_elevated_recording_camera_frames_vehicle_and_road_ahead(tmp_path, view):
+    # Read the emitted camera node, so swapped axes or an incorrect camera mount
+    # in the world are caught even if the nominal view parameters were correct.
+    world = write_world(tmp_path / "course.wbt").read_text(encoding="utf-8")
+    match = re.search(rf'Camera \{{ name "{view}_camera" translation ([^\n]+)\s+'
+                      r'rotation (.+?) width (\d+) height (\d+)\s+fieldOfView (\S+)', world)
+    assert match is not None
+    position = np.fromstring(match[1], sep=" ")
+    axis_angle = np.fromstring(match[2], sep=" ")
+    axis, theta = axis_angle[:3], axis_angle[3]
+    skew = np.cross(axis, np.eye(3)).T
+    rotation = np.eye(3) + math.sin(theta)*skew + (1 - math.cos(theta))*(skew @ skew)
+    width, height, fov = map(float, match.group(3, 4, 5))
+    points = np.array([[-.12, -.20, .05], [.68, .20, .30], [5.5, -.45, 0.], [5.5, .45, 0.]])
+    local = (points - position) @ rotation
+    assert (local[:, 0] > 0).all()
+    focal = width / (2*math.tan(fov/2))
+    u = width/2 - focal*local[:, 1]/local[:, 0]
+    v = height/2 - focal*local[:, 2]/local[:, 0]
+    assert np.all((u > 2) & (u < width - 2))
+    assert np.all((v > 2) & (v < height - 2))
+    assert np.mean(v[:2]) > .65 * height  # room for the approaching bend above the car
 
 
 def test_mount_challenge_changes_only_the_rendered_camera_pitch(tmp_path):

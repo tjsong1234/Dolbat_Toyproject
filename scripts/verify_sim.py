@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check frame correspondence, vehicle motion and the three saved camera streams."""
+"""Check frame correspondence, vehicle motion and the saved views of the drive."""
 import argparse
 import csv
 import json
@@ -50,10 +50,13 @@ def verify(directory, frames, *, observe=False, reference=None):
             assert math.isclose(float(old["steering_rad"]), float(new["steering_rad"]), abs_tol=1e-8)
         report["view_independent_frames"] = frames
     report["decoded"] = {}
-    for name in ("camera", "spectator", "diagnostic") if summary["record"] else ():
+    movies = ("camera", "spectator", "spectator_chase", "spectator_top", "diagnostic", "sliding_paths")
+    samples = {}
+    for name in movies if summary["record"] else ():
         cap = cv2.VideoCapture(str(directory / (name + ".mp4")))
         count = 0
         try:
+            assert cap.isOpened() and abs(cap.get(cv2.CAP_PROP_FPS) - fps) < .01
             while True:
                 ok, image = cap.read()
                 if not ok:
@@ -61,11 +64,16 @@ def verify(directory, frames, *, observe=False, reference=None):
                 if count in (0, frames//2):
                     assert image.std() > 2, f"empty {name} image"
                     cv2.imwrite(str(directory / f"{name}_{count:04d}.png"), image)
+                    if count == frames//2 and name in ("spectator_chase", "spectator_top"):
+                        samples[name] = image
                 count += 1
         finally:
             cap.release()
         assert count == frames, f"{name}: decoded {count}/{frames}"
         report["decoded"][name] = count
+    if samples:
+        chase, top = samples["spectator_chase"], samples["spectator_top"]
+        assert cv2.absdiff(chase, top).mean() > 2., "both spectator recordings show the same view"
     (directory / "validation.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2), flush=True)
     if observe or reference:

@@ -10,6 +10,15 @@ from .road import CHUNK_M, DASH_M, LANE_WIDTH_M, PAINT_WIDTH_M, SPACING_M
 WHEELBASE_M = 0.55
 WHEEL_RADIUS_M = 0.085
 TRACK_M = 0.33
+# Pose relative to the rear axle: forward, left, up [m], pan and downward pitch [rad].
+# The overhead frame includes the car behind centre and about 6.4 m of road ahead.
+OBSERVER_POSES = {
+    "chase": (-3.2, -0.55, 3.2, 0.10, 0.55),
+    "top": (2.7, 0., 9.0, 0., math.pi / 2),
+    "side": (0.25, -2.4, 0.8, math.pi / 2, 0.25),
+}
+OBSERVER_WIDTH, OBSERVER_HEIGHT = 480, 320
+OBSERVER_FOV = 1.1
 
 
 def _shape(geometry, colour, emission="0 0 0"):
@@ -29,6 +38,14 @@ def _wheel(name, x, y):
         {hub}
       ] }} ]
     }}"""
+
+
+def _recording_camera(view):
+    forward, left, height, pan, pitch = OBSERVER_POSES[view]
+    rotation = " ".join(str(v) for v in _yaw_pitch(pan, pitch))
+    return f"""Camera {{ name "{view}_camera" translation {forward} {left} {height}
+      rotation {rotation} width {OBSERVER_WIDTH} height {OBSERVER_HEIGHT}
+      fieldOfView {OBSERVER_FOV} near 0.03 far 65 }}"""
 
 
 def write_world(path, timestep_ms=8, camera_pitch_offset_deg=0.0):
@@ -66,8 +83,10 @@ DEF CAR Robot {{
     DEF FRONT_CAMERA Camera {{ name "front_camera" translation {cam.forward_m} 0 {cam.height_m}
       rotation 0 1 0 {sensor_pitch} width {cam.width} height {cam.height}
       fieldOfView {cam.hfov_rad} near 0.025 far 40 }}
-    DEF SPECTATOR Camera {{ name "spectator_camera" width 480 height 320
-      fieldOfView 1.1 near 0.03 far 65 }}
+    DEF SPECTATOR Camera {{ name "spectator_camera" width {OBSERVER_WIDTH} height {OBSERVER_HEIGHT}
+      fieldOfView {OBSERVER_FOV} near 0.03 far 65 }}
+    {_recording_camera("chase")}
+    {_recording_camera("top")}
   ]
 }}
 """
@@ -165,15 +184,8 @@ class Scene:
         if view == "driver":
             forward, left, height = self.camera.forward_m, 0., self.camera.height_m
             pan, pitch = 0., self._sensor_pitch
-        elif view == "top":
-            forward, left, height = 0.4, 0., 4.5
-            pan, pitch = 0., math.pi / 2
-        elif view == "side":
-            forward, left, height = 0.25, -2.4, 0.8
-            pan, pitch = math.pi / 2, 0.25
-        elif view == "chase":
-            forward, left, height = -2.15, -0.45, 1.35
-            pan, pitch = 0.12, 0.40
+        elif view in OBSERVER_POSES:
+            forward, left, height, pan, pitch = OBSERVER_POSES[view]
         else:
             raise ValueError(f"unknown view {view!r}")
         self._spectator.getField("translation").setSFVec3f([forward, left, height])
