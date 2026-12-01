@@ -101,7 +101,15 @@ def start(context):
                              name=name: on_exit(event, ctx, name=name, interactive=frames == 0)))
         for name, process in processes
     ]
-    return handlers + [process for _, process in processes]
+    def check_connection(_context):
+        if not (output_dir / 'telemetry.csv').is_file():
+            raise RuntimeError('Webots controller did not connect. Check the Webots log, '
+                               'display/OpenGL and the selected port.')
+        return []
+
+    startup_check = TimerAction(period=15. + float(arg('timeout_sec')),
+                                actions=[OpaqueFunction(function=check_connection)])
+    return handlers + [process for _, process in processes] + [startup_check]
 
 
 def generate_launch_description():
