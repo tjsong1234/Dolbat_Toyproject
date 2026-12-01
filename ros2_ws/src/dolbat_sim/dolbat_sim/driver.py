@@ -202,6 +202,10 @@ class SimDriver(Node):
                             view = VIEWS[button - ord('1')]
                 row['encoding_ms'] = 1000.*(time.monotonic()-encode_start)
                 archive.append(row)
+                if (self.index + 1) % 240 == 0:
+                    self.get_logger().info(
+                        f"Frame {self.index + 1}, distance {car.distance:.2f} m, "
+                        f"valid {archive.valid}/{archive.frames}")
                 robot.setLabel(0, f"{view}   {row['speed_mps']:.2f} m/s   "
                                f"{math.degrees(car.steering):+.1f} deg   {path.perception_status}",
                                .02, .02, .045, 0xFFFFFF, 0., 'Arial')

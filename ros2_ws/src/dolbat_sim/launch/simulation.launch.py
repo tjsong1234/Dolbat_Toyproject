@@ -62,7 +62,7 @@ def start(context):
     webots_command = [str(webots), '--mode=' + sim_mode, '--port=' + str(port)]
     batch = arg('webots_batch') == 'true'
     if batch:
-        webots_command += ['--batch', '--minimize']
+        webots_command += ['--batch', '--minimize', '--no-rendering', '--stdout', '--stderr']
     simulator = ExecuteProcess(cmd=webots_command + [str(world_path)], output='screen')
 
     stages = []
