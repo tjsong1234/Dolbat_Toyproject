@@ -6,7 +6,7 @@
 
 ## 가상 차량으로 주행하기
 
-[계획 경로와 실제 궤적, 두 관찰 시점의 주행 영상](validation/webots/path_views/README.md) · [실제 영상 회귀 비교와 Webots 주행 결과](validation/webots/README.md)
+[과거 계획과 실제 주행의 간격을 cm로 보는 영상](validation/webots/plan_gap/README.md) · [두 관찰 시점의 주행 영상](validation/webots/path_views/README.md) · [실제 영상 회귀 검증](validation/webots/README.md)
 
 Ubuntu 22.04 amd64와 ROS2 Humble에서 저장소를 업데이트한 뒤 실행합니다. 첫 실행은 공식 Webots R2025a(약 163 MB)와 필요한 의존성을 설치하며 `sudo` 암호를 요청할 수 있습니다.
 
