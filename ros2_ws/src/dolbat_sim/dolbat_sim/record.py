@@ -12,7 +12,7 @@ COLUMNS = ('frame', 'sim_s', 'wall_s', 'x_m', 'y_m', 'yaw_rad', 'speed_mps',
            'distance_m', 'steering_rad', 'requested_steering_rad', 'valid',
            'control_status', 'perception_status', 'path_status', 'lateral_error_m',
            'outside_lane', 'control_latency_ms', 'render_step_ms', 'encoding_ms',
-           'heading_error_rad', 'target_x_m', 'target_y_m')
+           'heading_error_rad', 'target_x_m', 'target_y_m', 'camera_blake2b')
 
 
 def _line(canvas, uv, color, thickness):
@@ -78,6 +78,10 @@ class RunRecord:
     def __init__(self, directory, fps, metadata):
         self.root = Path(directory).expanduser()
         self.root.mkdir(parents=True, exist_ok=True)
+        artifacts = ('summary.json', 'performance.png', 'camera.mp4', 'spectator.mp4', 'diagnostic.mp4')
+        for name in artifacts:
+            if (self.root / name).exists():
+                raise FileExistsError(f'Select a new output directory; {self.root / name} already exists')
         self.stream = (self.root/'telemetry.csv').open('x', newline='', encoding='utf-8')
         self.csv = csv.DictWriter(self.stream, COLUMNS)
         self.csv.writeheader()
@@ -132,7 +136,8 @@ class RunRecord:
         with (self.root/'telemetry.csv').open(encoding='utf-8') as stream:
             points = [r for i, r in enumerate(csv.DictReader(stream)) if i % step == 0]
         ts = [float(r['sim_s']) for r in points]
-        fig = Figure(figsize=(8, 6)); FigureCanvasAgg(fig)
+        fig = Figure(figsize=(8, 6))
+        FigureCanvasAgg(fig)
         axes = fig.subplots(3, 1, sharex=True)
         for ax, key, label, factor in zip(axes, ('speed_mps', 'steering_rad', 'lateral_error_m'),
                                           ('Speed [m/s]', 'Steering [deg]', 'Cross-track error [m]'),

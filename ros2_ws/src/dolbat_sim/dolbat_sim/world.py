@@ -31,9 +31,14 @@ def _wheel(name, x, y):
     }}"""
 
 
-def write_world(path, timestep_ms=8):
+def write_world(path, timestep_ms=8, camera_pitch_offset_deg=0.0):
     """Create an externally controlled world in the supplied writable run directory."""
     cam = CameraModel()
+    if not math.isfinite(camera_pitch_offset_deg) or abs(camera_pitch_offset_deg) > 10:
+        raise ValueError("camera_pitch_offset_deg must be finite and within [-10, 10]")
+    # Change only the rendered sensor. The nominal homography remains fixed so
+    # this experiment measures sensitivity to a misaligned camera mount.
+    sensor_pitch = cam.pitch_rad + math.radians(camera_pitch_offset_deg)
     body = _shape("Box { size 0.76 0.29 0.11 }", "0.04 0.31 0.49")
     roof = _shape("Box { size 0.27 0.245 0.12 }", "0.08 0.15 0.20")
     wheels = "\n".join(_wheel(n, x, y) for n, x, y in (
@@ -58,8 +63,8 @@ DEF CAR Robot {{
     Pose {{ translation 0.27 0 0.135 children [ {body} ] }}
     Pose {{ translation 0.17 0 0.24 children [ {roof} ] }}
     {wheels}
-    Camera {{ name "front_camera" translation {cam.forward_m} 0 {cam.height_m}
-      rotation 0 1 0 {cam.pitch_rad} width {cam.width} height {cam.height}
+    DEF FRONT_CAMERA Camera {{ name "front_camera" translation {cam.forward_m} 0 {cam.height_m}
+      rotation 0 1 0 {sensor_pitch} width {cam.width} height {cam.height}
       fieldOfView {cam.hfov_rad} near 0.025 far 40 }}
     DEF SPECTATOR Camera {{ name "spectator_camera" width 480 height 320
       fieldOfView 1.1 near 0.03 far 65 }}
@@ -138,6 +143,7 @@ class Scene:
         self._wheels = [supervisor.getFromDef("SPIN_" + n).getField("rotation")
                         for n in ("FL", "FR", "RL", "RR")]
         self.camera = CameraModel()
+        self._sensor_pitch = supervisor.getFromDef("FRONT_CAMERA").getField("rotation").getSFRotation()[3]
 
     def _render_chunks(self, station, x, y):
         chunks = self.road.visible_chunks(station)
@@ -158,7 +164,7 @@ class Scene:
     def _place_view(self, x, y, yaw, view):
         if view == "driver":
             forward, left, height = self.camera.forward_m, 0., self.camera.height_m
-            pan, pitch = 0., self.camera.pitch_rad
+            pan, pitch = 0., self._sensor_pitch
         elif view == "top":
             forward, left, height = 0.4, 0., 4.5
             pan, pitch = 0., math.pi / 2

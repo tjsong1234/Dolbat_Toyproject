@@ -3,6 +3,7 @@ import math
 import numpy as np
 import pytest
 
+from dolbat_core.sim_camera import CameraModel
 from dolbat_sim.road import CHUNK_M, LANE_WIDTH_M, SPACING_M, Road
 from dolbat_sim.world import _chunk_mesh, _yaw_pitch, write_world
 
@@ -68,3 +69,17 @@ def test_camera_axis_angle_rotates_forward_to_look_direction():
                + axis * np.dot(axis, forward) * (1. - math.cos(theta)))
     np.testing.assert_allclose(rotated, (math.cos(yaw) * math.cos(pitch),
                                         math.sin(yaw) * math.cos(pitch), -math.sin(pitch)))
+
+
+def test_mount_challenge_changes_only_the_rendered_camera_pitch(tmp_path):
+    nominal = CameraModel()
+    path = tmp_path / "mount.wbt"
+    reference = write_world(path).read_text(encoding="utf-8")
+    moved = write_world(path, camera_pitch_offset_deg=3.).read_text(encoding="utf-8")
+    assert moved != reference
+    actual = nominal.pitch_rad + math.radians(3.)
+    assert moved == reference.replace(f"rotation 0 1 0 {nominal.pitch_rad} width",
+                                      f"rotation 0 1 0 {actual} width")
+    for bad in (float("nan"), float("inf"), 11., -11.):
+        with pytest.raises(ValueError, match="camera_pitch_offset_deg"):
+            write_world(path, camera_pitch_offset_deg=bad)

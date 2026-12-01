@@ -1,4 +1,5 @@
 """Webots external supervisor and lockstep camera/ROS 2 controller."""
+import hashlib
 import math
 import time
 
@@ -24,6 +25,7 @@ from .world import Scene
 
 
 VIEWS = ('chase', 'top', 'side', 'driver')
+WINDOW = 'Dolbat | front camera and perception'
 
 
 def simulation_stamp(sim_time):
@@ -43,7 +45,7 @@ class SimDriver(Node):
     def __init__(self):
         super().__init__('sim_driver')
         defaults = dict(track='fixed', seed=1, frames=0, mode='sync', view='chase',
-                        output_dir='outputs/simulation', record=True, speed_mps=1.,
+                        output_dir='outputs/simulation', record=True, display=False, speed_mps=1.,
                         timeout_sec=30.)
         self.cfg = {k: self.declare_parameter(k, v).value for k, v in defaults.items()}
         if (self.cfg['view'] not in VIEWS or self.cfg['mode'] not in ('sync', 'realtime')
@@ -63,7 +65,8 @@ class SimDriver(Node):
         self.answers = {}
         self.required = {'control', 'path'}
         topics = [('control', ControlFrame, '/dolbat/control'), ('path', PathFrame, '/dolbat/path')]
-        if self.cfg['record']:
+        self.draw = self.cfg['record'] or self.cfg['display']
+        if self.draw:
             topics += [('pre', PreprocessedFrame, '/dolbat/preprocessed'),
                        ('sliding', VideoFrame, '/dolbat/sliding_debug')]
             self.required.update(('pre', 'sliding'))
@@ -119,7 +122,7 @@ class SimDriver(Node):
         camera.enable(period)
         self.check_camera(camera)
         spectator = robot.getDevice('spectator_camera')
-        if self.cfg['record']:
+        if self.draw:
             spectator.enable(period)
         keyboard = robot.getKeyboard()
         keyboard.enable(period)
@@ -129,7 +132,11 @@ class SimDriver(Node):
         completed = False
         start_wall = time.monotonic()
         start_sim = robot.getTime()
+        sim_s = 0.
         try:
+            if self.cfg['display']:
+                cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+                cv2.resizeWindow(WINDOW, 960, 480)
             self.wait_for(lambda: self.video.get_subscription_count() > 0
                           and self.count_publishers('/dolbat/control') > 0, 'Pipeline discovery timed out')
             start_wall = time.monotonic()
@@ -137,6 +144,8 @@ class SimDriver(Node):
             while rclpy.ok() and (self.cfg['frames'] == 0 or self.index < self.cfg['frames']):
                 step_start = time.monotonic()
                 key = keyboard.getKey()
+                if key in (ord('q'), ord('Q'), 27):
+                    break
                 if ord('1') <= key <= ord('4'):
                     view = VIEWS[key - ord('1')]
                 lateral = scene.update(car.x, car.y, car.yaw, car.steering, car.distance, view=view)
@@ -166,21 +175,31 @@ class SimDriver(Node):
                            valid=int(valid), control_status=control.status, perception_status=path.perception_status,
                            path_status=path.status, lateral_error_m=lateral, outside_lane=outside,
                            control_latency_ms=(self.control_received-sent)*1000., render_step_ms=render_ms,
+                           camera_blake2b=hashlib.blake2b(raw, digest_size=12).hexdigest(),
                            heading_error_rad=math.remainder(car.yaw-road_yaw, 2*math.pi),
                            target_x_m=control.target_x_m if valid else None,
                            target_y_m=control.target_y_m if valid else None)
                 car.advance(steering, self.cfg['speed_mps'], dt, self.runtime.control_config.wheelbase_m)
                 row['steering_rad'] = car.steering
                 encode_start = time.monotonic()
-                if self.cfg['record']:
+                leave = False
+                if self.draw:
                     outside_image = camera_frame(spectator)
                     binary = self.bridge.imgmsg_to_cv2(self.answers['pre'].binary, 'mono8')
                     sliding = self.bridge.imgmsg_to_cv2(self.answers['sliding'].image, 'bgr8')
                     dash = dashboard(raw, outside_image, binary, sliding, path, control,
                                      self.runtime, self.cam_model, row)
-                    archive.video('camera', raw)
-                    archive.video('spectator', outside_image)
-                    archive.video('diagnostic', dash)
+                    if self.cfg['record']:
+                        archive.video('camera', raw)
+                        archive.video('spectator', outside_image)
+                        archive.video('diagnostic', dash)
+                    if self.cfg['display']:
+                        cv2.imshow(WINDOW, dash)
+                        button = cv2.waitKey(1) & 0xff
+                        leave = (button in (ord('q'), ord('Q'), 27)
+                                 or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1)
+                        if ord('1') <= button <= ord('4'):
+                            view = VIEWS[button - ord('1')]
                 row['encoding_ms'] = 1000.*(time.monotonic()-encode_start)
                 archive.append(row)
                 robot.setLabel(0, f"{view}   {row['speed_mps']:.2f} m/s   "
@@ -188,11 +207,22 @@ class SimDriver(Node):
                                .02, .02, .045, 0xFFFFFF, 0., 'Arial')
                 self.index += 1
                 self.expected_stamp = None
+                if leave:
+                    break
                 if self.cfg['mode'] == 'realtime':
                     time.sleep(max(0., start_wall + self.index * dt - time.monotonic()))
             completed = self.cfg['frames'] == 0 or self.index == self.cfg['frames']
+            if not completed:
+                raise RuntimeError(f"Stopped after {self.index} of {self.cfg['frames']} requested frames")
+        except (KeyboardInterrupt, ExternalShutdownException):
+            completed = self.cfg['frames'] == 0 and self.index > 0
+            raise
         finally:
-            archive.finish(completed, time.monotonic()-start_wall, robot.getTime()-start_sim)
+            try:
+                archive.finish(completed, time.monotonic()-start_wall, sim_s)
+            finally:
+                if self.cfg['display']:
+                    cv2.destroyAllWindows()
 
 
 def main(args=None):

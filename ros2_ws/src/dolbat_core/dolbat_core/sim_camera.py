@@ -1,4 +1,4 @@
-"""Pinhole projection of a flat Webots road in rear-axle FLU coordinates."""
+"""Renderer/debug projection; independent of the perception node's fixed YAML."""
 from dataclasses import dataclass
 from math import cos, radians, sin, tan
 
@@ -30,28 +30,3 @@ class CameraModel:
             (self.width - 1) / 2 - xy[:, 1] * scale,
             (self.height - 1) / 2 + down * scale,
         ))
-
-
-def configure_sim_bev(preprocessing):
-    """Set metric BEV sampling and derive its homography from the camera pose."""
-    camera = CameraModel()
-    width, height = preprocessing['bev_size']
-    lateral_cm_px, forward_cm_px = 0.25, 0.50
-    origin_u, origin_v = (width - 1) / 2, height - 1
-    near_m = 0.85  # forward of the rear axle at the BEV's bottom row
-    far_m = near_m + origin_v * forward_cm_px / 100
-    corners = np.array([[far_m, .4], [far_m, -.4], [1.1, -.4], [1.1, .4]])
-    source = camera.ground_to_pixel(corners) / [camera.width - 1, camera.height - 1]
-    dest = np.column_stack((
-        origin_u - corners[:, 1] * 100 / lateral_cm_px,
-        origin_v - (corners[:, 0] - near_m) * 100 / forward_cm_px,
-    ))
-    preprocessing['source_points'] = source.tolist()
-    preprocessing['destination_points'] = (dest / [width - 1, height - 1]).tolist()
-    top = max(0., source[0, 1] - .01)
-    preprocessing['roi_polygon'] = [[0., top], [1., top], [1., 1.], [0., 1.]]
-    calibration = dict(status='simulated_pinhole_ground_plane', origin_u_px=origin_u,
-                       origin_v_px=origin_v, lateral_cm_per_px=lateral_cm_px,
-                       forward_cm_per_px=forward_cm_px, centerline_lane_width_cm=90.,
-                       canvas_size_px=[width, height])
-    return calibration, [near_m, 0.]

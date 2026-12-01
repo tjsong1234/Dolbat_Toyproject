@@ -10,7 +10,6 @@ from .joint_bspline_planning import JointBSplineLanePlanner
 from .metric_mapping import MetricMapping
 from .final_visualization import attach_partials, set_metric_axes
 from .week4_geometry import rear_reference
-from .sim_camera import configure_sim_bev
 from .week4_control import PurePursuitConfig, bev_cm_to_rear_m, calculate_pure_pursuit
 
 
@@ -23,7 +22,10 @@ class Runtime:
         self.profile=read('perception_improved.yaml');self.week=read('week3_joint.yaml')
         self.control_settings=read('week4.yaml')
         if profile == 'simulation':
-            self.calibration, sim_translation = configure_sim_bev(self.geo['preprocessing'])
+            camera_profile = read('simulation_camera.yaml')
+            self.geo['preprocessing'].update(camera_profile['preprocessing'])
+            self.calibration = camera_profile['calibration']
+            sim_translation = camera_profile['rear_translation_m']
         elif profile == 'recorded':
             self.calibration=json.loads((resources/'week3_reference_calibration.json').read_text(encoding='utf-8'))
             self.calibration['origin_u_px']+=self.week['geometry_translation_u_px']

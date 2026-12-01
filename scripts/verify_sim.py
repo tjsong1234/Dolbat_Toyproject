@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 
-def verify(directory, frames):
+def verify(directory, frames, *, observe=False, reference=None):
     summary = json.loads((directory / "summary.json").read_text())
     with (directory / "telemetry.csv").open(newline="") as stream:
         rows = list(csv.DictReader(stream))
@@ -38,8 +38,19 @@ def verify(directory, frames):
     report["valid_fraction"] = summary["valid_frames"] / frames
     report["steering_range_deg"] = list(np.degrees([min(angles), max(angles)]))
     report["lateral_rmse_m"] = math.sqrt(sum(float(r["lateral_error_m"])**2 for r in rows) / frames)
+    report["control_latency_p95_ms"] = float(np.percentile([float(r["control_latency_ms"]) for r in rows], 95))
+    if reference is not None:
+        with (reference / "telemetry.csv").open(newline="") as stream:
+            previous = list(csv.DictReader(stream))[:frames]
+        assert len(previous) == frames
+        for old, new in zip(previous, rows):
+            # Changing the observer must not change a single control-camera pixel.
+            assert old["camera_blake2b"] == new["camera_blake2b"]
+            assert old["valid"] == new["valid"]
+            assert math.isclose(float(old["steering_rad"]), float(new["steering_rad"]), abs_tol=1e-8)
+        report["view_independent_frames"] = frames
     report["decoded"] = {}
-    for name in ("camera", "spectator", "diagnostic"):
+    for name in ("camera", "spectator", "diagnostic") if summary["record"] else ():
         cap = cv2.VideoCapture(str(directory / (name + ".mp4")))
         count = 0
         try:
@@ -57,16 +68,23 @@ def verify(directory, frames):
         report["decoded"][name] = count
     (directory / "validation.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2), flush=True)
+    if observe or reference:
+        return
     # Short CI drive includes both bend directions; a stationary camera can also
     # produce perfectly ordered frames and zero error at its starting position.
     assert summary["distance_m"] >= 12, "vehicle did not traverse the test section"
     assert min(angles) < -.01 and max(angles) > .01, "both turns must be driven"
     assert summary["departures"] == 0, "rear axle left the test lane"
+    if summary["track"] == "fixed" and frames >= 1340:
+        assert any(float(r["distance_m"]) > 48 and math.hypot(float(r["x_m"]), float(r["y_m"])) < .18
+                   for r in rows), "the car did not return to the start of the 52 m loop"
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--frames", required=True, type=int)
+    parser.add_argument("--observe", action="store_true", help="measure a camera perturbation, including failures")
+    parser.add_argument("--compare-view", type=Path, help="compare camera bytes and steering with a second view")
     options = parser.parse_args()
-    verify(options.directory, options.frames)
+    verify(options.directory, options.frames, observe=options.observe, reference=options.compare_view)

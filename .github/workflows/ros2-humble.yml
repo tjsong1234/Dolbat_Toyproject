@@ -52,7 +52,7 @@ jobs:
           timeout --signal=INT --kill-after=20s 420s \
             bash scripts/run.sh --no-install --no-build \
             "output:=$GITHUB_WORKSPACE/outputs/ci" display:=false replay_rate:=0.0 max_in_flight:=4
-      - name: Check numeric regression, sequence and complete video decoding
+      - name: Fetch pre-simulator implementation for the recorded-video baseline
         uses: actions/checkout@v6
         with:
           ref: 62d1df315cc5bdcead93b9c2ad8b751ea1cc7280

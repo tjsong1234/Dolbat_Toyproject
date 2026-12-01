@@ -45,11 +45,25 @@ jobs:
         run: |
           for track in fixed procedural; do
             out="$GITHUB_WORKSPACE/outputs/$track"
+            frames=670
+            if [[ "$track" == fixed ]]; then frames=1340; fi
             timeout --signal=INT --kill-after=20 600 xvfb-run -a -s '-screen 0 1280x800x24' \
-              bash scripts/run_sim.sh --no-build "track:=$track" seed:=7 frames:=670 speed_mps:=1.0 \
+              bash scripts/run_sim.sh --no-build "track:=$track" seed:=7 "frames:=$frames" speed_mps:=1.0 \
               webots_batch:=true "output_dir:=$out"
-            /usr/bin/python3 scripts/verify_sim.py "$out" --frames 670
+            /usr/bin/python3 scripts/verify_sim.py "$out" --frames "$frames"
           done
+      - name: Change observer without changing sensor or steering
+        run: |
+          out="$GITHUB_WORKSPACE/outputs/top"
+          timeout 180 xvfb-run -a bash scripts/run_sim.sh --no-build track:=fixed view:=top \
+            frames:=96 speed_mps:=1.0 record:=false webots_batch:=true "output_dir:=$out"
+          /usr/bin/python3 scripts/verify_sim.py "$out" --frames 96 --compare-view outputs/fixed
+      - name: Measure camera pitch error with the same frozen perception calibration
+        run: |
+          out="$GITHUB_WORKSPACE/outputs/pitch"
+          timeout 300 xvfb-run -a bash scripts/run_sim.sh --no-build track:=fixed camera_pitch_offset_deg:=3.0 \
+            frames:=360 speed_mps:=1.0 webots_batch:=true "output_dir:=$out"
+          /usr/bin/python3 scripts/verify_sim.py "$out" --frames 360 --observe
       - name: Save drive evidence
         if: always()
         uses: actions/upload-artifact@v6
@@ -58,6 +72,8 @@ jobs:
           path: |
             outputs/fixed/
             outputs/procedural/
+            outputs/top/
+            outputs/pitch/
             ros2_ws/log/
           if-no-files-found: warn
           retention-days: 14

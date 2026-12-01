@@ -2,6 +2,8 @@
 import cv2
 import numpy as np
 import pytest
+from dataclasses import replace
+from math import radians
 
 from dolbat_core.runtime import Runtime
 from dolbat_core.sim_camera import CameraModel
@@ -16,6 +18,12 @@ def test_ground_projection_maps_back_to_rear_axle():
     measured = runtime.rear_path(runtime.mapping.pixels_to_cm(bev))
     np.testing.assert_allclose(measured, points, atol=2e-6)
     assert np.isnan(camera.ground_to_pixel([[-2., 0.]])).all()
+
+    tilted = replace(camera, pitch_rad=camera.pitch_rad + radians(3))
+    tilted_uv = tilted.ground_to_pixel(points)
+    tilted_bev = cv2.perspectiveTransform(tilted_uv[:, None], runtime.matrix)[:, 0]
+    estimated = runtime.rear_path(runtime.mapping.pixels_to_cm(tilted_bev))
+    assert abs(estimated[2, 0] - points[2, 0]) > .20
 
 
 def camera_frame(center_y_m):

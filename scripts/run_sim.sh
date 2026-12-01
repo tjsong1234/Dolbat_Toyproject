@@ -10,6 +10,7 @@ for arg in "$@"; do
 Usage: scripts/run_sim.sh [--no-build] [name:=value ...]
   track:=fixed|procedural  seed:=7  frames:=0 (until exit)
   mode:=sync|realtime  view:=chase|top|side|driver  record:=true|false
+  display:=auto|true|false  camera_pitch_offset_deg:=0.0
   output_dir:=/absolute/path  speed_mps:=0.6  webots_batch:=true|false
 First run prepares dependencies and builds the ROS workspace.
 HELP

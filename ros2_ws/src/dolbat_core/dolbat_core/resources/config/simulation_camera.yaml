@@ -1,0 +1,31 @@
+# Offline calibration of the 640x480 front camera on the original flat test scene.
+# Captures one pinhole model (78 deg horizontal FOV, 22 deg downward pitch,
+# 0.55 m high, 0.30 m forward of the rear axle). Source and destination
+# pixels are normalized by (width-1, height-1); order is TL, TR, BR, BL.
+# Changing the simulated camera requires a separate calibration step.
+preprocessing:
+  bev_size: [800, 640]
+  source_points:
+    - [0.4327506072138457, 0.29972758228760893]
+    - [0.5672493927861544, 0.29972758228760893]
+    - [0.7609949094456477, 0.6830231912502077]
+    - [0.2390050905543523, 0.6830231912502077]
+  destination_points:
+    - [0.2997496871088861, 0.0]
+    - [0.700250312891114, 0.0]
+    - [0.700250312891114, 0.9217527386541471]
+    - [0.2997496871088861, 0.9217527386541471]
+  roi_polygon:
+    - [0.0, 0.2897275822876089]
+    - [1.0, 0.2897275822876089]
+    - [1.0, 1.0]
+    - [0.0, 1.0]
+calibration:
+  status: simulated_pinhole_ground_plane
+  origin_u_px: 399.5
+  origin_v_px: 639
+  lateral_cm_per_px: 0.25
+  forward_cm_per_px: 0.5
+  centerline_lane_width_cm: 90.0
+  canvas_size_px: [800, 640]
+rear_translation_m: [0.85, 0.0]
