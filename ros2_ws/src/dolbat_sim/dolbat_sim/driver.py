@@ -19,10 +19,10 @@ from rosgraph_msgs.msg import Clock
 from std_msgs.msg import Header
 
 from .motion import Vehicle
+from .path_comparison import PathComparison
 from .record import RunRecord, dashboard, planned_sliding
 from .replay import write_sliding_replay
 from .road import LANE_WIDTH_M, Road
-from .trail import DrivenTrail
 from .world import Scene
 
 
@@ -132,9 +132,10 @@ class SimDriver(Node):
         keyboard = robot.getKeyboard()
         keyboard.enable(period)
         car = Vehicle()
-        trail = DrivenTrail()
+        comparison_history = PathComparison(self.runtime.control_config.lookahead_m)
         view = self.cfg['view']
-        archive = RunRecord(self.cfg['output_dir'], fps, dict(self.cfg))
+        archive = RunRecord(self.cfg['output_dir'], fps, dict(
+            self.cfg, comparison_lookahead_m=self.runtime.control_config.lookahead_m))
         completed = False
         start_wall = time.monotonic()
         start_sim = robot.getTime()
@@ -182,6 +183,10 @@ class SimDriver(Node):
                 control, path = self.answers['control'], self.answers['path']
                 valid = bool(control.valid and math.isfinite(control.steering_rad) and len(path.path_bev_cm))
                 steering = float(control.steering_rad) if valid else None
+                rear_plan = self.runtime.rear_path(np.asarray(path.path_bev_cm).reshape(-1, 2))
+                comparison = comparison_history.update(
+                    self.index, sim_s, car.distance, car.x, car.y, car.yaw, rear_plan)
+                foot = comparison.foot_world
                 # Pose and sensor data are from the same tick. Applied steering is
                 # the command that moves this pose to the next camera sample.
                 row = dict(frame=self.index, sim_s=sim_s, wall_s=time.monotonic()-start_wall,
@@ -193,7 +198,14 @@ class SimDriver(Node):
                            camera_blake2b=hashlib.blake2b(raw, digest_size=12).hexdigest(),
                            heading_error_rad=math.remainder(car.yaw-road_yaw, 2*math.pi),
                            target_x_m=control.target_x_m if valid else None,
-                           target_y_m=control.target_y_m if valid else None)
+                           target_y_m=control.target_y_m if valid else None,
+                           plan_reference_frame=comparison.reference_frame,
+                           plan_reference_time_s=comparison.reference_time_s,
+                           plan_reference_age_m=comparison.reference_age_m,
+                           plan_foot_x_m=foot[0] if foot is not None else None,
+                           plan_foot_y_m=foot[1] if foot is not None else None,
+                           plan_error_cm=(comparison.signed_error_m * 100
+                                          if comparison.signed_error_m is not None else None))
                 car.advance(steering, self.cfg['speed_mps'], dt, self.runtime.control_config.wheelbase_m)
                 row['steering_rad'] = car.steering
                 encode_start = time.monotonic()
@@ -204,11 +216,10 @@ class SimDriver(Node):
                     binary = self.bridge.imgmsg_to_cv2(self.answers['pre'].binary, 'mono8')
                     sliding = self.bridge.imgmsg_to_cv2(self.answers['sliding'].image, 'bgr8')
                     planned = planned_sliding(sliding, path, self.runtime)
-                    # row is the rear-axle pose when THIS image was captured.
-                    driven = trail.update(row['x_m'], row['y_m'], row['yaw_rad'])
                     dash = dashboard(raw, chase, binary, planned, path, control,
-                                     self.runtime, self.cam_model, row, top=top, trail_rear=driven)
+                                     self.runtime, self.cam_model, row, top=top, comparison=comparison)
                     if self.cfg['record']:
+                        archive.save_plan(self.index, rear_plan)
                         selected = camera_frame(selectable_camera) if selectable_enabled else (
                             chase if view == 'chase' else top)
                         archive.video('camera', raw)

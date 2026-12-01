@@ -10,6 +10,57 @@ import cv2
 import numpy as np
 
 
+def check_saved_plans(directory, rows, summary):
+    """Reconstruct each referenced polyline from the capture pose and saved numbers."""
+    matches = {}
+    errors = []
+    for i, row in enumerate(rows):
+        if row['plan_reference_frame'] == '':
+            assert all(row[k] == '' for k in ('plan_foot_x_m', 'plan_foot_y_m', 'plan_error_cm'))
+            continue
+        j = int(row['plan_reference_frame'])
+        assert 0 <= j < i
+        age = float(row['distance_m']) - float(rows[j]['distance_m'])
+        assert math.isclose(age, float(row['plan_reference_age_m']), abs_tol=1e-8)
+        assert age >= summary['comparison_lookahead_m'] - 1e-8
+        matches.setdefault(j, []).append(i)
+        errors.append(float(row['plan_error_cm']))
+    if summary['record']:
+        count = 0
+        with (directory/'frame_plans.jsonl').open() as stream:
+            for j, line in enumerate(stream):
+                saved = json.loads(line)
+                assert saved['frame'] == j
+                count += 1
+                if j not in matches:
+                    continue
+                x, y, yaw = (float(rows[j][k]) for k in ('x_m', 'y_m', 'yaw_rad'))
+                c, s = math.cos(yaw), math.sin(yaw)
+                world = np.array(saved['rear_xy_m']) @ [[c, s], [-s, c]] + [x, y]
+                start, delta = world[:-1], np.diff(world, axis=0)
+                good = np.sum(delta**2, axis=1) > 1e-18
+                start, delta = start[good], delta[good]
+                for i in matches[j]:
+                    row = rows[i]
+                    axle = np.array([float(row['x_m']), float(row['y_m'])])
+                    t = np.sum((axle-start)*delta, axis=1) / np.sum(delta**2, axis=1)
+                    feet = start + np.clip(t, 0., 1.)[:, None]*delta
+                    distances = np.linalg.norm(axle-feet, axis=1)
+                    k = int(distances.argmin())
+                    np.testing.assert_allclose(feet[k], [float(row['plan_foot_x_m']),
+                                                          float(row['plan_foot_y_m'])], atol=1e-8)
+                    error = float(row['plan_error_cm'])
+                    assert math.isclose(abs(error), 100*distances[k], abs_tol=1e-6)
+                    if 0 < t[k] < 1:
+                        offset = axle-feet[k]
+                        cross = delta[k, 0]*offset[1]-delta[k, 1]*offset[0]
+                        assert error*cross >= -1e-10
+        assert count == len(rows)
+    return {'matched_frames': len(errors),
+            'rms_cm': float(np.sqrt(np.mean(np.square(errors)))) if errors else None,
+            'max_abs_cm': float(np.max(np.abs(errors))) if errors else None}
+
+
 def verify(directory, frames, *, observe=False, reference=None):
     summary = json.loads((directory / "summary.json").read_text())
     with (directory / "telemetry.csv").open(newline="") as stream:
@@ -35,6 +86,9 @@ def verify(directory, frames, *, observe=False, reference=None):
         if not int(row["valid"]):
             assert float(after["speed_mps"]) <= float(row["speed_mps"]) + 1e-7
     report = dict(summary)
+    report['historical_plan_gap'] = check_saved_plans(directory, rows, summary)
+    if summary['distance_m'] > 10 and not observe:
+        assert report['historical_plan_gap']['matched_frames'] > 0
     report["valid_fraction"] = summary["valid_frames"] / frames
     report["steering_range_deg"] = list(np.degrees([min(angles), max(angles)]))
     report["lateral_rmse_m"] = math.sqrt(sum(float(r["lateral_error_m"])**2 for r in rows) / frames)

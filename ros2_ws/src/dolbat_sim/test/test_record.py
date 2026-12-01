@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 from dolbat_core.runtime import Runtime
 from dolbat_core.sim_camera import CameraModel
-from dolbat_sim.record import dashboard, planned_sliding
+from dolbat_sim.record import dashboard, planned_sliding, _gap_gauge
 from dolbat_sim.trail import ACTUAL_BGR, PLAN_BGR, DrivenTrail
 
 
@@ -23,21 +23,47 @@ def test_diagnostic_uses_copy_and_keeps_raw_sensor_clean():
     annotated = planned_sliding(sliding, path, runtime)
     assert not sliding.any()
     np.testing.assert_equal(annotated[400, 400], PLAN_BGR)
+    assert np.count_nonzero(annotated[400, :, 1] > 128) <= 3
     chase = np.full_like(raw, (94, 130, 35))
     top = np.full_like(raw, (125, 45, 24))
+    actual = np.column_stack([np.linspace(-3., 0., 40), np.zeros(40)])
+    # The actual axle is ten centimetres to the left of its prior plan.
+    comparison = SimpleNamespace(actual_rear=actual, reference_rear=actual - [0., .10],
+                                 source_plan_rear=np.array([[-.5, -.10], [1., -.10]]),
+                                 signed_error_m=.10, reference_frame=1)
     result = dashboard(raw, chase, binary, annotated, path, control, runtime, camera, row,
-                       top=top, trail_rear=[[-2., .2], [-1., .05], [0., 0.]])
+                       top=top, comparison=comparison)
     assert result.shape == (640, 1280, 3)
     assert np.all(raw == 30)
     tile = result[:240, :320]
     assert np.any((tile[:, :, 1].astype(float) - tile[:, :, 0]) > 50)
-    # Legend excluded: both the planned forward path and the actual trace
-    # behind the rear axle have to be present in the vehicle-frame inset.
+    # The old plan and the actual history must occupy the same longitudinal
+    # stations. A current plan drawn ahead of the vehicle cannot pass this test.
     inset = result[327:604, 325:507]
-    assert (inset[:143] == PLAN_BGR).all(axis=2).any()
-    assert (inset[144:] == ACTUAL_BGR).all(axis=2).any()
+    rows = inset[45:160].astype(float)
+    green = rows[:, :, 1] - rows[:, :, 2] > 80
+    pink = rows[:, :, 2] - rows[:, :, 1] > 65
+    assert np.all(green[:, 96:99].any(axis=1))
+    assert np.count_nonzero(pink[:, 90:93].any(axis=1)) > 55
+    assert np.count_nonzero(~pink[:, 90:93].any(axis=1)) > 8  # dash gaps
     np.testing.assert_equal(result[480, 704], chase[0, 0])
     np.testing.assert_equal(result[480, 1088], top[0, 0])
+
+
+def test_ruler_reports_vehicle_side_and_distinguishes_unavailable_from_zero():
+    def ruler(error):
+        panel = np.zeros((298, 256, 3), np.uint8)
+        _gap_gauge(panel, SimpleNamespace(signed_error_m=error, reference_frame=None))
+        return panel
+
+    def markers(panel):
+        row = panel[70:88].astype(float)
+        return np.where((row[:, :, 2] - row[:, :, 1] > 80).any(axis=0))[0]
+
+    assert np.mean(markers(ruler(.10))) < 65
+    assert np.mean(markers(ruler(-.10))) > 185
+    assert abs(np.mean(markers(ruler(0.))) - 126) < 1
+    assert not len(markers(ruler(None)))
 
 
 def test_real_history_rotates_about_latest_axle_and_waits_when_stopped():
